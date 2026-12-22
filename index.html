@@ -150,6 +150,23 @@
       color: #312e81;
       white-space: pre-line;
     }
+    .deal-direction { display: inline-block; white-space: nowrap; }
+    .deal-card {
+      box-sizing: border-box; display: inline-grid; place-content: center;
+      width: 1.55rem; height: 2.05rem; margin: 0 .16em;
+      border: 1px solid #74777b; border-radius: 3px; background: white;
+      color: #17191c; vertical-align: middle; text-align: center;
+      font: bold .9rem/1 Arial, sans-serif;
+    }
+    .deal-card.front::before { content: attr(data-rank); }
+    .deal-card.front::after { content: attr(data-suit); }
+    .deal-card.red { color: #b82332; }
+    .deal-card.back {
+      border-color: #862334; box-shadow: inset 0 0 0 2px white;
+      background-color: #ad293c;
+      background-image: repeating-linear-gradient(45deg,transparent 0 4px,#ffffffa8 4px 5px),
+                        repeating-linear-gradient(-45deg,transparent 0 4px,#ffffffa8 4px 5px);
+    }
     .result-small {
       font-size: 0.95rem;
       font-weight: 600;
@@ -629,7 +646,7 @@
 </head>
 <body>
   <main class="container">
-    <div class="version">Version v1.0.37</div>
+    <div class="version">Version v1.0.38</div>
     <div class="header">
       <h1>True Cut</h1>
       <div class="header-actions">
@@ -1574,14 +1591,14 @@
       ];
 
       const line1 = `${formatCardForDisplay(target)} は上から ${backPosition} 枚目（表向き: ${facePosition} 枚目）`;
-      if (basePanelEl.textContent !== line1) basePanelEl.textContent = line1;
+      drawDealText(basePanelEl, line1, bottom, true);
 
       if (luckyMatches.length > 0) {
         luckyPanelEl.style.display = "block";
-        luckyPanelEl.textContent = luckyMatches.join("\n");
+        drawDealText(luckyPanelEl, luckyMatches, bottom);
       } else if (upcomingHints.length > 0) {
         luckyPanelEl.style.display = "block";
-        luckyPanelEl.textContent = upcomingHints.join("\n");
+        drawDealText(luckyPanelEl, upcomingHints, bottom);
       } else {
         luckyPanelEl.style.display = "none";
         luckyPanelEl.textContent = "";
@@ -1589,7 +1606,7 @@
 
       if (spellMatches.length > 0) {
         spellListEl.style.display = "flex";
-        syncResultPanels(spellListEl, spellMatches.map((text, index) => ({ key: "spell-" + index, className: "panel panel-spell spell-item", text })));
+        syncResultPanels(spellListEl, spellMatches.map((text, index) => ({ key: "spell-" + index, className: "panel panel-spell spell-item", text })), bottom);
       } else {
         spellListEl.style.display = "none";
         syncResultPanels(spellListEl, []);
@@ -1599,7 +1616,7 @@
         phrasePanelEl.style.display = "block";
         const orient = phraseEntry.orientation === "front" ? "【おもて向き】" : "【うら向き】";
         const phraseText = `「${phrase}」${orient}`;
-        if (phrasePanelEl.textContent !== phraseText) phrasePanelEl.textContent = phraseText;
+        drawDealText(phrasePanelEl, phraseText, bottom);
       } else {
         phrasePanelEl.style.display = "none";
         phrasePanelEl.textContent = "";
@@ -1804,7 +1821,49 @@
       renderSequenceResult();
     }
 
-    function syncResultPanels(container, entries) {
+    function dealDirection(label, front, bottom) {
+      const group = document.createElement("span");
+      group.className = "deal-direction";
+      const card = document.createElement("span");
+      card.className = "deal-card " + (front ? "front" : "back");
+      if (front) {
+        const [suit, rank] = bottom.split("-");
+        card.dataset.suit = SUIT_SYMBOLS[suit];
+        card.dataset.rank = rank;
+        card.classList.toggle("red", suit === "H" || suit === "D");
+        card.setAttribute("role", "img");
+        card.setAttribute("aria-label", "ボトム " + formatCardForDisplay(bottom));
+      } else {
+        card.setAttribute("aria-hidden", "true");
+      }
+      group.append(card, label);
+      return group;
+    }
+
+    function drawDealText(panel, messages, bottom, basic = false) {
+      const lines = Array.isArray(messages) ? messages : [messages];
+      if (panel.firstChild && panel.dataset.dealBottom === bottom && panel.textContent === lines.join("\n")) return;
+      const content = document.createDocumentFragment();
+      for (const [index, line] of lines.entries()) {
+        if (index) content.append("\n");
+        if (basic) {
+          for (const part of line.split(/(上から|表向き:)/)) {
+            content.append(part === "上から" || part === "表向き:" ? dealDirection(part, part === "表向き:", bottom) : part);
+          }
+        } else {
+          // Only decorate the generated suffix, even if a saved phrase mentions a direction.
+          const at = Math.max(line.lastIndexOf("【おもて向き】"), line.lastIndexOf("【うら向き】"));
+          if (at < 0) { content.append(line); continue; }
+          const front = line.startsWith("【おもて向き】", at);
+          const label = front ? "【おもて向き】" : "【うら向き】";
+          content.append(line.slice(0, at), dealDirection(label, front, bottom), line.slice(at + label.length));
+        }
+      }
+      panel.replaceChildren(content);
+      panel.dataset.dealBottom = bottom;
+    }
+
+    function syncResultPanels(container, entries, bottom) {
       const existing = new Map(Array.from(container.children, node => [node.dataset.resultKey, node]));
       entries.forEach((entry, index) => {
         const panel = existing.get(entry.key) || document.createElement("div");
@@ -1818,8 +1877,12 @@
           entry.fields.forEach((field, i) => {
             const span = panel.children[i];
             span.className = field.className;
-            if (span.textContent !== field.text) span.textContent = field.text;
+            if (field.className === "result-card") {
+              if (span.textContent !== field.text) span.textContent = field.text;
+            } else drawDealText(span, field.text, bottom, true);
           });
+        } else if (bottom) {
+          drawDealText(panel, entry.text, bottom);
         } else if (panel.textContent !== entry.text) {
           panel.textContent = entry.text;
         }
@@ -1857,9 +1920,9 @@
       const panels = [];
 
       if (luckyMatches.length > 0) {
-        panels.push({ key: "lucky", className: "panel panel-lucky sequence-result-panel", text: luckyMatches.join("\n") });
+        panels.push({ key: "lucky", className: "panel panel-lucky sequence-result-panel", text: luckyMatches });
       } else if (upcomingHints.length > 0) {
-        panels.push({ key: "lucky", className: "panel panel-lucky sequence-result-panel", text: upcomingHints.join("\n") });
+        panels.push({ key: "lucky", className: "panel panel-lucky sequence-result-panel", text: upcomingHints });
       }
 
       if (phrase) {
@@ -1873,7 +1936,7 @@
         { className: "result-main", text: "\u4e0a\u304b\u3089 " + backPosition },
         { className: "result-sub", text: "\u8868\u5411\u304d: " + facePosition + " / \u30dc\u30c8\u30e0: " + formatCardForDisplay(sequenceBottomCode) }
       ] });
-      syncResultPanels(sequenceResult, panels);
+      syncResultPanels(sequenceResult, panels, sequenceBottomCode);
     }
 
     function isSequenceResultActive() {
